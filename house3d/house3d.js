@@ -379,8 +379,11 @@
     img.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;display:block;user-select:none;-webkit-user-select:none;pointer-events:none';
     box.appendChild(img); el.appendChild(box);
     const cache = {};
-    const src = (m, i) => opts.base + '/' + FOLDER[m] + '/' + String(i).padStart(2, '0') + '.webp';
-    function preload(m) { (cache[m] = cache[m] || []); for (let i = 0; i < n; i++) if (!cache[m][i]) { const im = new Image(); im.decoding = 'async'; im.src = src(m, i); cache[m][i] = im; } }
+    // day has every angle; dusk and snow every other angle (step = 2), shown at the nearest one
+    const step = (m) => (opts.step && opts.step[m]) || 1;
+    const near = (m, i) => Math.min(n - 1, Math.round(i / step(m)) * step(m));
+    const src = (m, i) => opts.base + '/' + FOLDER[m] + '/' + String(near(m, i) / step(m)).padStart(2, '0') + '.webp';
+    function preload(m) { (cache[m] = cache[m] || []); for (let i = 0; i < n; i += step(m)) if (!cache[m][i]) { const im = new Image(); im.decoding = 'async'; im.src = src(m, i); cache[m][i] = im; } }
     function show() { img.src = src(mode, idx); }
     preload('day'); show();
 
@@ -416,7 +419,7 @@
       Object.keys(tint).forEach((p) => tint[p].forEach((o) => { o.material = p === selected ? glow : (o.userData.hid || (o.userData.hid = new THREE.MeshBasicMaterial({ colorWrite: false }))); o.renderOrder = p === selected ? 1 : 0; }));
     }
     function pose() {
-      const y = yaws[idx];
+      const y = yaws[near(mode, idx)];
       cam.position.set(TGT[0] + DIST * Math.cos(PITCH) * Math.sin(y), TGT[1] + DIST * Math.sin(PITCH), TGT[2] + DIST * Math.cos(PITCH) * Math.cos(y));
       cam.lookAt(TGT[0], TGT[1], TGT[2]); cam.updateMatrixWorld();
     }
@@ -458,7 +461,7 @@
     box.addEventListener('keydown', (e) => { if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); idx = Math.max(0, Math.min(n - 1, idx + (e.key === 'ArrowRight' ? -1 : 1))); show(); draw(); } });
 
     return {
-      setMode(m) { if (!FOLDER[m] || m === mode) return; mode = m; preload(m); const im = cache[m][idx]; const go = () => { show(); applyStatus(); draw(); }; if (im.complete) go(); else { im.onload = go; im.onerror = go; } },
+      setMode(m) { if (!FOLDER[m] || m === mode) return; mode = m; preload(m); const im = cache[m][near(m, idx)]; const go = () => { show(); applyStatus(); draw(); }; if (im.complete) go(); else { im.onload = go; im.onerror = go; } },
       select(p) { selected = p; applyStatus(); draw(); },
       setStatus(s) { opts.status = s; applyStatus(); draw(); },
       wake() { fit(); },

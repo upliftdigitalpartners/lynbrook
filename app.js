@@ -2096,7 +2096,7 @@
         H3D.key = JSON.stringify(h3dStatus());
         // path-traced pictures from 13 angles (yaw -0.6 … 0.6 rad); start at the three-quarter street view
         const yaws = Array.from({ length: 13 }, (_, i) => Math.round((-0.6 + i * 0.1) * 100) / 100);
-        H3D.api = window.mountHousePhotos(view, { base: './house3d/frames', yaws, start: 10, w: 716, h: 680, status: h3dStatus(), onSelect: (p) => { H3D.sel = p; render(); } });
+        H3D.api = window.mountHousePhotos(view, { base: './house3d/frames', yaws, start: 10, step: { night: 2, snow: 2 }, w: 716, h: 680, status: h3dStatus(), onSelect: (p) => { H3D.sel = p; render(); } });
         H3D.api.setMode(h3dMode());
         const l = H3D.host.querySelector('.h3d-load'); if (l) l.remove();
       })
