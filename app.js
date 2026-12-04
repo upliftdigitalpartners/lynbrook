@@ -771,6 +771,7 @@
     }
   }
   function afterRender() {
+    mountHouse3dSlot();
     // Count-up + ring fill for the hero ring
     document.querySelectorAll('[data-ring]').forEach((el) => {
       const key = el.dataset.ring, to = Number(el.dataset.to), total = Number(el.dataset.total) || 1;
@@ -1993,9 +1994,118 @@
     return `${monthNav()}${hero}${rows.length ? body + chips : chips + body}${catCard}${homeNote}
       <p class="small muted" style="margin:0">Personal expenses aren’t counted in the rental totals or the tax report.</p>`;
   }
+
+  // ===== Your house in 3D (Home). Blender model + three.js, loaded only when this card is on screen =====
+  const H3D = { host: null, api: null, loading: false, failed: false, sel: null, mode: (() => { try { return localStorage.getItem('eh-h3d-mode') || 'auto'; } catch (_) { return 'auto'; } })(), key: '' };
+  function h3dMode() { if (H3D.mode !== 'auto') return H3D.mode; const h = new Date().getHours(); return h >= 18 || h < 6 ? 'night' : 'day'; }
+  function floorUnit(n) {
+    const re = n === 1 ? /^(1st|first|ground|down)/i : /^(2nd|second|up)/i;
+    const byName = S.units.find((u) => re.test((u.name || '').trim()) && !u.exclude_from_tax);
+    if (byName) return byName;
+    const floors = S.units.filter((u) => isFloor(u.name) && !u.exclude_from_tax && !isPersonal(u.id)).sort((a, b) => a.sort - b.sort);
+    return floors[n - 1] || null;
+  }
+  // paid / due / late for one floor this month: late rent or an overdue bill = late; something due in the next 3 days = due
+  function unitState(u) {
+    if (!u) return 'none';
+    const cur = monthKey(new Date()); let k = 'paid';
+    rentMonth(cur).rows.filter((x) => x.r.unit_id === u.id).forEach((x) => {
+      if (x.st.k === 'late') k = 'late';
+      else if (x.st.k !== 'paid' && k === 'paid') { const d = dueOn(x.r.due_day, cur); if (d && dayDiff(d) <= 3) k = 'due'; }
+    });
+    billMonth(cur, true).rows.filter((r) => r.b.unit_id === u.id).forEach((r) => {
+      if (r.st.k === 'late') k = 'late'; else if (r.st.k === 'soon' && k === 'paid') k = 'due';
+    });
+    return k;
+  }
+  function upkeepState() {
+    let k = 'paid';
+    S.tasks.filter((t) => t.active !== false && t.next_due).forEach((t) => { const d = dayDiff(fromIso(t.next_due)); if (d < 0) k = 'late'; else if (d <= 14 && k === 'paid') k = 'due'; });
+    return k;
+  }
+  function h3dStatus() { return { Floor1: unitState(floorUnit(1)), Floor2: unitState(floorUnit(2)), Basement: upkeepState() }; }
+  const H3D_WORD = { paid: 'All good', due: 'Due soon', late: 'Needs you', none: 'No info' };
+  const H3D_K = { paid: 'paid', due: 'soon', late: 'late', none: 'setup' };
+  const H3D_PILL = { paid: 'paid', due: 'setup', late: 'late' };
+  function h3dRowsForUnit(u) {
+    const cur = monthKey(new Date()); const rows = [];
+    rentMonth(cur).rows.filter((x) => x.r.unit_id === u.id).forEach((x) => rows.push([rentalTitle(x.r) + '’s rent', (x.due != null ? money0(x.due) + ' · ' : '') + x.st.label, x.st.k]));
+    billMonth(cur, true).rows.filter((r) => r.b.unit_id === u.id).forEach((r) => rows.push([billTitle(r.b), (r.amt != null ? money0(r.amt) + ' · ' : '') + r.st.label, r.st.k]));
+    return rows;
+  }
+  function h3dInfo(p) {
+    const cur = monthKey(new Date()); const st = h3dStatus();
+    if (p === 'Floor1' || p === 'Floor2') {
+      const u = floorUnit(p === 'Floor1' ? 1 : 2);
+      if (!u) return { title: p === 'Floor1' ? '1st floor' : '2nd floor', sub: 'Not set up yet', rows: [], k: 'none' };
+      const ten = S.rentals.filter((r) => r.active !== false && r.unit_id === u.id).map(rentalTitle);
+      return { title: u.name, sub: ten.length ? ten.join(', ') : 'No tenant right now', rows: h3dRowsForUnit(u), k: st[p], go: { tab: 'bills', unit: u.id, label: 'Open ' + u.name + ' bills' } };
+    }
+    if (p === 'Basement') {
+      const ts = S.tasks.filter((t) => t.active !== false && t.next_due).sort((a, b) => a.next_due.localeCompare(b.next_due)).slice(0, 4);
+      return { title: 'Basement & upkeep', sub: 'Boiler, water heater and other upkeep', rows: ts.map((t) => { const s2 = taskStatus(t); return [t.title, s2.label, s2.k]; }), k: st.Basement, go: { tab: 'upkeep', label: 'Open House tab' } };
+    }
+    const w = wholeId();
+    if (p === 'Roof') {
+      const rows = billMonth(cur, true).rows.filter((r) => r.b.unit_id === w).slice(0, 4).map((r) => [billTitle(r.b), (r.amt != null ? money0(r.amt) + ' · ' : '') + r.st.label, r.st.k]);
+      return { title: 'Whole house', sub: 'Bills for the whole building this month', rows, k: 'none', go: { tab: 'bills', unit: w || 'all', label: 'Open whole-house bills' } };
+    }
+    if (p === 'Stoop') {
+      const ts = S.tasks.filter((t) => t.active !== false && /snow|salt|walk|step|stair|gutter|leaf|leaves|lawn|porch|rail/i.test(t.title)).slice(0, 4);
+      return { title: 'Front steps & walk', sub: 'The 1st floor entrance', rows: ts.map((t) => { const s2 = taskStatus(t); return [t.title, s2.label, s2.k]; }), k: 'none', go: { tab: 'upkeep', label: 'Open House tab' } };
+    }
+    return null;
+  }
+  function house3dCard() {
+    if (S.month !== monthKey(new Date())) return '';
+    const st = h3dStatus(); const mode = h3dMode();
+    const addr = ((S.household && S.household.address) || '').split(',')[0];
+    const modes = [['auto', 'Now'], ['day', 'Day'], ['night', 'Night'], ['snow', 'Snow']];
+    const dot = (k) => `<i class="h3d-dot k-${H3D_K[k] || k}" aria-hidden="true"></i>`;
+    const info = H3D.sel ? h3dInfo(H3D.sel) : null;
+    const row = ([n, v, k]) => `<li>${dot(k === 'soon' || k === 'up' ? 'due' : k === 'auto' ? 'paid' : k)}<span class="stack h3d-n" style="gap:1px"><span>${esc(n)}</span><span class="h3d-v k-${esc(k)}" style="text-align:left">${esc(v)}</span></span></li>`;
+    const panel = info
+      ? `<div class="h3d-info" aria-live="polite"><div class="row" style="justify-content:space-between;gap:8px;align-items:baseline"><strong class="h3d-t">${esc(info.title)}</strong>${info.k !== 'none' ? `<span class="pill ${H3D_PILL[info.k]}">${H3D_WORD[info.k]}</span>` : ''}</div>
+          <span class="small muted">${esc(info.sub)}</span>
+          ${info.rows.length ? `<ul class="h3d-rows">${info.rows.map(row).join('')}</ul>` : '<p class="small muted" style="margin:4px 0 0">Nothing here this month.</p>'}
+          <div class="row" style="gap:8px;margin-top:6px">${info.go ? `<button type="button" class="btn sm" data-act="h3d-go" data-tab="${info.go.tab}"${info.go.unit ? ` data-unit="${esc(info.go.unit)}"` : ''}>${esc(info.go.label)}</button>` : ''}<button type="button" class="linkbtn" data-act="h3d-clear">Back to all floors</button></div></div>`
+      : `<div class="h3d-info"><ul class="h3d-rows">${[['Floor2', '2nd floor'], ['Floor1', '1st floor'], ['Basement', 'Basement & upkeep']].map(([p, l]) => { const u = p === 'Basement' ? null : floorUnit(p === 'Floor1' ? 1 : 2); return `<li>${dot(st[p])}<span class="h3d-n">${esc(u ? u.name : l)}</span><span class="h3d-v k-${H3D_K[st[p]]}">${H3D_WORD[st[p]]}</span></li>`; }).join('')}</ul>
+          <p class="small muted" style="margin:6px 0 0">Tap a floor on the house to see its rent, bills and upkeep.</p></div>`;
+    return `<section class="card h3d" aria-label="Your house in 3D">
+      <div class="h3d-head"><div class="stack" style="gap:0">${addr ? `<span class="eyebrow">${esc(addr)}</span>` : ''}<h2>Your house</h2></div>
+        <div class="h3d-modes" role="group" aria-label="Scene">${modes.map(([v, l]) => `<button type="button" data-act="h3d-mode" data-v="${v}" aria-pressed="${H3D.mode === v}">${l}</button>`).join('')}</div></div>
+      <div class="h3d-slot" id="h3d-slot" data-mode="${mode}"></div>
+      ${panel}
+    </section>`;
+  }
+  function loadScript(src) {
+    return new Promise((res, rej) => { if (document.querySelector('script[data-src="' + src + '"]')) return res(); const s2 = document.createElement('script'); s2.src = src; s2.dataset.src = src; s2.onload = res; s2.onerror = rej; document.head.appendChild(s2); });
+  }
+  function mountHouse3dSlot() {
+    const slot = document.getElementById('h3d-slot'); if (!slot) return;
+    if (!H3D.host) { H3D.host = document.createElement('div'); H3D.host.className = 'h3d-host'; H3D.host.innerHTML = '<div class="h3d-load">Building your house…</div><span class="h3d-hint">Drag to turn · pinch to zoom · tap a floor</span>'; }
+    if (H3D.host.parentNode !== slot) { slot.appendChild(H3D.host); if (H3D.api && H3D.api.wake) H3D.api.wake(); }
+    const st = h3dStatus(), key = JSON.stringify(st);
+    if (H3D.api && key !== H3D.key) { H3D.key = key; H3D.api.setStatus(st); }
+    if (H3D.api || H3D.loading || H3D.failed) return;
+    const gl = (() => { try { const c = document.createElement('canvas'); return !!(c.getContext('webgl2') || c.getContext('webgl')); } catch (_) { return false; } })();
+    if (!gl) { H3D.failed = true; H3D.host.querySelector('.h3d-load').textContent = '3D isn’t available on this device.'; return; }
+    H3D.loading = true;
+    loadScript('./vendor/three/three.min.js').then(() => loadScript('./vendor/three/GLTFLoader.js')).then(() => loadScript('./vendor/three/Sky.js'))
+      .then(() => loadScript('./house3d/house-model.js')).then(() => loadScript('./house3d/house3d.js'))
+      .then(() => {
+        const view = document.createElement('div'); view.className = 'h3d-view'; H3D.host.prepend(view);
+        H3D.key = JSON.stringify(h3dStatus());
+        H3D.api = window.mountHouse3D(view, { status: h3dStatus(), onSelect: (p) => { H3D.sel = p; render(); } });
+        H3D.api.setMode(h3dMode());
+        H3D.host.querySelector('.h3d-load').remove();
+      })
+      .catch((e) => { H3D.failed = true; const l = H3D.host.querySelector('.h3d-load'); if (l) l.textContent = 'Couldn’t load the 3D house. Check your connection.'; console.error(e); })
+      .finally(() => { H3D.loading = false; });
+  }
   // ===== Customize (saved on this device) =====
   const TAB_DEFS = [['bills', 'Bills'], ['rent', 'Rent'], ['upkeep', 'House'], ['personal', 'Personal']];
-  const HOME_DEFS = [['headline', 'Month in one sentence'], ['needs', 'What needs you'], ['income', 'Income & expenses'], ['week', 'Your week'], ['recap', 'AI recap'], ['stats', 'Rental numbers'], ['flow', 'Where the rent goes'], ['inout', '6-month chart'], ['ask', 'Ask about your house'], ['forecast', 'Next 3 months'], ['home', 'Your home (Cedarcroft)'], ['breakdown', 'Breakdown'], ['tax', 'Tax report']];
+  const HOME_DEFS = [['headline', 'Month in one sentence'], ['house3d', 'Your house in 3D'], ['needs', 'What needs you'], ['income', 'Income & expenses'], ['week', 'Your week'], ['recap', 'AI recap'], ['stats', 'Rental numbers'], ['flow', 'Where the rent goes'], ['inout', '6-month chart'], ['ask', 'Ask about your house'], ['forecast', 'Next 3 months'], ['home', 'Your home (Cedarcroft)'], ['breakdown', 'Breakdown'], ['tax', 'Tax report']];
   function getCustom() { let c = {}; try { c = JSON.parse(localStorage.getItem('eh-custom') || '{}') || {}; } catch (_) {} c.tabs = c.tabs || {}; c.home = c.home || {}; c.names = c.names || {}; return c; }
   function setCustom(c) { try { localStorage.setItem('eh-custom', JSON.stringify(c)); } catch (_) {} }
   function ordered(defs, cfg) { const ids = defs.map((d) => d[0]); const ord = (cfg.order || []).filter((x) => ids.includes(x)); ids.forEach((x) => { if (!ord.includes(x)) ord.push(x); }); return ord.map((id) => defs.find((d) => d[0] === id)); }
@@ -2007,7 +2117,7 @@
     const c = getCustom(); const hid = c.home.hidden || [];
     const keys = ordered(HOME_DEFS, c.home).map((d) => d[0]).filter((k) => blocks[k] != null && !hid.includes(k) && blocks[k].trim());
     if (!simple()) return top + keys.map((k) => blocks[k]).join('');
-    const MAIN = ['headline', 'needs', 'income'];
+    const MAIN = ['headline', 'house3d', 'needs', 'income'];
     const main = keys.filter((k) => MAIN.includes(k)), rest = keys.filter((k) => !MAIN.includes(k));
     return top + main.map((k) => blocks[k]).join('') + (rest.length ? `<details class="moreins" data-fold="home-more" ${isOpen('home-more', false) ? 'open' : ''}><summary><span>More insights</span><span class="small muted">charts, recap, forecast, taxes</span><span class="chev" aria-hidden="true"></span></summary><div class="fold-body">${rest.map((k) => blocks[k]).join('')}</div></details>` : '');
   }
@@ -2108,6 +2218,7 @@
           <span>${monthLabel(r.k, true)}</span></div>`).join('')}</div>`;
     return `${monthNav()}
       <!--b:headline-->${summaryHeadline(S.month)}
+      <!--b:house3d-->${house3dCard()}
       <!--b:needs-->${needsCard()}
       <!--b:income-->${incomeCard(S.month)}
       <!--b:week-->${storyBar()}
@@ -2323,7 +2434,7 @@
         <button class="btn block" data-act="refresh">Refresh data</button>
         <button class="btn block danger" data-act="signout">Sign out</button>
       </section>
-      <p class="small muted" style="text-align:center">Evergreen House · v3.0</p>`;
+      <p class="small muted" style="text-align:center">Evergreen House · v3.1</p>`;
   }
 
   function importCard() {
@@ -2874,6 +2985,9 @@ function setup() {
       case 'month': S.month = addMonths(S.month, Number(el.dataset.delta)); S.editing = null; render(); break;
       case 'month-today': S.month = monthKey(new Date()); render(); break;
       case 'unit': S.unit = el.dataset.unit; render(); break;
+      case 'h3d-mode': H3D.mode = el.dataset.v; try { localStorage.setItem('eh-h3d-mode', H3D.mode); } catch (_) {} if (H3D.api) H3D.api.setMode(h3dMode()); render(); break;
+      case 'h3d-go': S.unit = el.dataset.unit || 'all'; S.tab = el.dataset.tab; S.sheet = null; window.scrollTo(0, 0); render(); break;
+      case 'h3d-clear': H3D.sel = null; if (H3D.api) H3D.api.select(null); render(); break;
       case 'filter': S.filter = el.dataset.filter; render(); break;
       case 'upkeep-view': S.upkeepView = el.dataset.v; render(); break;
       case 'edit': { S.editing = id; render(); const n = document.getElementById('a-' + id); if (n) n.focus(); break; }
