@@ -2083,22 +2083,22 @@
   }
   function mountHouse3dSlot() {
     const slot = document.getElementById('h3d-slot'); if (!slot) return;
-    if (!H3D.host) { H3D.host = document.createElement('div'); H3D.host.className = 'h3d-host'; H3D.host.innerHTML = '<div class="h3d-load">Building your house…</div><span class="h3d-hint">Drag to turn · pinch to zoom · tap a floor</span>'; }
+    if (!H3D.host) { H3D.host = document.createElement('div'); H3D.host.className = 'h3d-host'; H3D.host.innerHTML = '<div class="h3d-load">Building your house…</div><span class="h3d-hint">Drag to turn · tap a floor</span>'; }
     if (H3D.host.parentNode !== slot) { slot.appendChild(H3D.host); if (H3D.api && H3D.api.wake) H3D.api.wake(); }
     const st = h3dStatus(), key = JSON.stringify(st);
     if (H3D.api && key !== H3D.key) { H3D.key = key; H3D.api.setStatus(st); }
     if (H3D.api || H3D.loading || H3D.failed) return;
-    const gl = (() => { try { const c = document.createElement('canvas'); return !!(c.getContext('webgl2') || c.getContext('webgl')); } catch (_) { return false; } })();
-    if (!gl) { H3D.failed = true; H3D.host.querySelector('.h3d-load').textContent = '3D isn’t available on this device.'; return; }
     H3D.loading = true;
-    loadScript('./vendor/three/three.min.js').then(() => loadScript('./vendor/three/GLTFLoader.js')).then(() => loadScript('./vendor/three/Sky.js'))
+    loadScript('./vendor/three/three.min.js').then(() => loadScript('./vendor/three/GLTFLoader.js'))
       .then(() => loadScript('./house3d/house-model.js')).then(() => loadScript('./house3d/house3d.js'))
       .then(() => {
         const view = document.createElement('div'); view.className = 'h3d-view'; H3D.host.prepend(view);
         H3D.key = JSON.stringify(h3dStatus());
-        H3D.api = window.mountHouse3D(view, { status: h3dStatus(), onSelect: (p) => { H3D.sel = p; render(); } });
+        // path-traced pictures from 13 angles (yaw -0.6 … 0.6 rad); start at the three-quarter street view
+        const yaws = Array.from({ length: 13 }, (_, i) => Math.round((-0.6 + i * 0.1) * 100) / 100);
+        H3D.api = window.mountHousePhotos(view, { base: './house3d/frames', yaws, start: 10, step: { night: 2, snow: 2 }, w: 716, h: 680, status: h3dStatus(), onSelect: (p) => { H3D.sel = p; render(); } });
         H3D.api.setMode(h3dMode());
-        H3D.host.querySelector('.h3d-load').remove();
+        const l = H3D.host.querySelector('.h3d-load'); if (l) l.remove();
       })
       .catch((e) => { H3D.failed = true; const l = H3D.host.querySelector('.h3d-load'); if (l) l.textContent = 'Couldn’t load the 3D house. Check your connection.'; console.error(e); })
       .finally(() => { H3D.loading = false; });
@@ -2434,7 +2434,7 @@
         <button class="btn block" data-act="refresh">Refresh data</button>
         <button class="btn block danger" data-act="signout">Sign out</button>
       </section>
-      <p class="small muted" style="text-align:center">Evergreen House · v3.1</p>`;
+      <p class="small muted" style="text-align:center">Evergreen House · v3.2</p>`;
   }
 
   function importCard() {

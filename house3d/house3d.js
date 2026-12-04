@@ -357,3 +357,115 @@
     };
   };
 })();
+
+/* Photo mode: the house as path-traced pictures (Blender Cycles), one per camera angle, scrubbed by dragging.
+   The same model is loaded invisibly with the same camera, only to find which floor a tap lands on and to
+   place the status dots (drawn on a transparent canvas over the picture, hidden behind the house where they should be).
+   window.mountHousePhotos(el, { base: './house3d/frames', yaws: [...], start: 10, w: 716, h: 680,
+     status, onSelect }) -> { setMode('day'|'night'|'snow'), select, setStatus, wake, dispose } */
+(function () {
+  const PARTS = ['Floor2', 'Floor1', 'Basement', 'Roof', 'Stoop'];
+  const STATUS = { paid: 0x2E8A6A, due: 0xD99A2B, late: 0xC2552B, none: 0xD9DED8 };
+  const FOLDER = { day: 'day', night: 'dusk', snow: 'snow' };
+  function partOf(o) { while (o) { const p = PARTS.find((k) => o.name && o.name.indexOf(k) === 0); if (p) return p; o = o.parent; } return null; }
+  function b64ToBuf(b64) { const s = atob(b64); const u = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i); return u.buffer; }
+
+  window.mountHousePhotos = function (el, opts) {
+    const W = opts.w || 716, H = opts.h || 680, yaws = opts.yaws, n = yaws.length;
+    const TGT = [0.8, 3.0, 2.2], PITCH = 0.16, DIST = 30;
+    let idx = opts.start != null ? opts.start : Math.floor(n / 2), mode = 'day', selected = null;
+    const box = document.createElement('div'); box.style.cssText = 'position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);touch-action:none;cursor:grab';
+    const img = document.createElement('img'); img.alt = 'Your house'; img.draggable = false;
+    img.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;display:block;user-select:none;-webkit-user-select:none;pointer-events:none';
+    box.appendChild(img); el.appendChild(box);
+    const cache = {};
+    // day has every angle; dusk and snow every other angle (step = 2), shown at the nearest one
+    const step = (m) => (opts.step && opts.step[m]) || 1;
+    const near = (m, i) => Math.min(n - 1, Math.round(i / step(m)) * step(m));
+    const src = (m, i) => opts.base + '/' + FOLDER[m] + '/' + String(near(m, i) / step(m)).padStart(2, '0') + '.webp';
+    function preload(m) { (cache[m] = cache[m] || []); for (let i = 0; i < n; i += step(m)) if (!cache[m][i]) { const im = new Image(); im.decoding = 'async'; im.src = src(m, i); cache[m][i] = im; } }
+    function show() { img.src = src(mode, idx); }
+    preload('day'); show();
+
+    // invisible model for picking + status dots
+    const THREE = window.THREE; let renderer = null, scene, cam, house = null; const pins = {}; const tint = {};
+    try {
+      renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+      renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1)); renderer.outputEncoding = THREE.sRGBEncoding; renderer.setClearColor(0x000000, 0);
+      renderer.domElement.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;pointer-events:none';
+      box.appendChild(renderer.domElement);
+      scene = new THREE.Scene(); cam = new THREE.PerspectiveCamera(30, W / H, 0.5, 300);
+      scene.add(new THREE.HemisphereLight(0xffffff, 0x777766, 0.9)); const d = new THREE.DirectionalLight(0xffffff, 0.8); d.position.set(10, 20, 15); scene.add(d);
+      new THREE.GLTFLoader().parse(b64ToBuf(window.EVERGREEN_HOUSE_GLB), '', (g) => {
+        house = g.scene;
+        const hidden = new THREE.MeshBasicMaterial({ colorWrite: false });
+        house.traverse((o) => { if (!o.isMesh) return; o.material = hidden; const p = partOf(o); if (p) (tint[p] = tint[p] || []).push(o); });
+        [['Floor2', 5.1], ['Floor1', 2.4], ['Basement', 0.75]].forEach(([p, y]) => {
+          const gr = new THREE.Group(); gr.name = p + '_Pin';
+          const ball = new THREE.Mesh(new THREE.SphereGeometry(0.32, 24, 16), new THREE.MeshStandardMaterial({ roughness: 0.35 }));
+          ball.name = p + '_PinBall'; ball.renderOrder = 2;
+          const ring = new THREE.Mesh(new THREE.TorusGeometry(0.38, 0.05, 10, 32), new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.4 }));
+          ring.name = p + '_PinRing'; ring.renderOrder = 2;
+          gr.add(ball, ring); gr.position.set(4.95, y, 5.35); house.add(gr); pins[p] = { g: gr, ball };
+        });
+        scene.add(house); applyStatus(); draw();
+      }, () => {});
+    } catch (_) { renderer = null; }
+
+    const glow = (THREE && renderer) ? new THREE.MeshBasicMaterial({ color: 0xFFE7A8, transparent: true, opacity: 0.28, depthWrite: false }) : null;
+    function applyStatus() {
+      Object.keys(pins).forEach((p) => { const st = (opts.status || {})[p] || 'none', m = pins[p].ball.material; m.color.setHex(STATUS[st]).convertSRGBToLinear(); m.emissive.copy(m.color); m.emissiveIntensity = mode === 'night' ? 0.8 : 0.25; });
+      if (!glow) return;
+      Object.keys(tint).forEach((p) => tint[p].forEach((o) => { o.material = p === selected ? glow : (o.userData.hid || (o.userData.hid = new THREE.MeshBasicMaterial({ colorWrite: false }))); o.renderOrder = p === selected ? 1 : 0; }));
+    }
+    function pose() {
+      const y = yaws[near(mode, idx)];
+      cam.position.set(TGT[0] + DIST * Math.cos(PITCH) * Math.sin(y), TGT[1] + DIST * Math.sin(PITCH), TGT[2] + DIST * Math.cos(PITCH) * Math.cos(y));
+      cam.lookAt(TGT[0], TGT[1], TGT[2]); cam.updateMatrixWorld();
+    }
+    function draw() {
+      if (!renderer || !house) return;
+      pose(); Object.values(pins).forEach((q) => { q.g.rotation.y = Math.atan2(cam.position.x - 4.95, cam.position.z - 5.35); });
+      renderer.render(scene, cam);
+    }
+    function fit() {
+      const cw = el.clientWidth || 300, ch = el.clientHeight || 300, s = Math.max(cw / W, ch / H);
+      const bw = Math.round(W * s), bh = Math.round(H * s);
+      box.style.width = bw + 'px'; box.style.height = bh + 'px';
+      if (renderer) { renderer.setSize(bw, bh, false); draw(); }
+    }
+    const ro = window.ResizeObserver ? new ResizeObserver(fit) : null; if (ro) ro.observe(el); fit();
+
+    // drag to turn (frame scrub), tap to pick
+    let down = null;
+    box.addEventListener('pointerdown', (e) => { down = { x: e.clientX, y: e.clientY, i: idx, moved: false }; box.setPointerCapture(e.pointerId); box.style.cursor = 'grabbing'; });
+    box.addEventListener('pointermove', (e) => {
+      if (!down) return; const dx = e.clientX - down.x;
+      if (Math.abs(dx) + Math.abs(e.clientY - down.y) > 6) down.moved = true;
+      const ni = Math.max(0, Math.min(n - 1, down.i - Math.round(dx / 22)));
+      if (ni !== idx) { idx = ni; show(); draw(); }
+    });
+    const up = (e) => {
+      box.style.cursor = 'grab';
+      if (down && !down.moved && e.type === 'pointerup' && renderer && house) {
+        const r = box.getBoundingClientRect(); const v = new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+        pose(); const ray = new THREE.Raycaster(); ray.setFromCamera(v, cam);
+        const hit = ray.intersectObject(house, true)[0]; const p = hit ? partOf(hit.object) : null;
+        selected = p; applyStatus(); draw(); if (opts.onSelect) opts.onSelect(p);
+      }
+      down = null;
+    };
+    box.addEventListener('pointerup', up); box.addEventListener('pointercancel', up);
+    // keyboard: left/right arrows turn the house when it has focus
+    box.tabIndex = 0; box.setAttribute('role', 'img'); box.setAttribute('aria-label', 'Your house. Use left and right arrows to turn it.');
+    box.addEventListener('keydown', (e) => { if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); idx = Math.max(0, Math.min(n - 1, idx + (e.key === 'ArrowRight' ? -1 : 1))); show(); draw(); } });
+
+    return {
+      setMode(m) { if (!FOLDER[m] || m === mode) return; mode = m; preload(m); const im = cache[m][near(m, idx)]; const go = () => { show(); applyStatus(); draw(); }; if (im.complete) go(); else { im.onload = go; im.onerror = go; } },
+      select(p) { selected = p; applyStatus(); draw(); },
+      setStatus(s) { opts.status = s; applyStatus(); draw(); },
+      wake() { fit(); },
+      dispose() { if (ro) ro.disconnect(); if (renderer) renderer.dispose(); el.innerHTML = ''; }
+    };
+  };
+})();
