@@ -299,7 +299,7 @@ def tree(name, x, y, h, r):
 tree('Yard_Tree1', FX + 2.6, FY - 1.5, 5.2, 2.0)
 tree('Yard_Tree2', -W / 2 - 5.5, D / 2 + 3.5, 6.5, 2.6)
 
-# ---- neighbor houses: left out (the owner asked for the house alone); neighbor() kept for reference ----
+# ---- neighbor houses (simplified, for context; the viewer fades them when they block the view) ----
 def neighbor(name, cx, w, d, h1, h2, brick_front=False):
     p = [box('w', (w, d, h1 + h2), (cx, 0.5, (h1 + h2) / 2 + 0.6), M['vinyl']),
          box('f', (w, d, 0.6), (cx, 0.5, 0.3), M['found'])]
@@ -324,8 +324,8 @@ def neighbor(name, cx, w, d, h1, h2, brick_front=False):
     ro = bpy.data.objects.new(name + 'R', me); scene.collection.objects.link(ro); me.materials.append(M['roofg'])
     p.append(ro)
     return join(name, p)
-# neighbor('NbrL', -W / 2 - 3.4 - 4.2, 8.4, 11, 2.8, 2.7, brick_front=True)
-# neighbor('NbrR', FX + 1.6 + 4.3, 8.6, 11, 2.8, 2.7)
+neighbor('NbrL', -W / 2 - 3.4 - 4.2, 8.4, 11, 2.8, 2.7, brick_front=True)
+neighbor('NbrR', FX + 1.6 + 4.3, 8.6, 11, 2.8, 2.7)
 
 # ---- UVs: meters on every surface (u along the surface horizontally, v up/along slope); 0..1 per face for FIT materials ----
 Z = Vector((0, 0, 1))
