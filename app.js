@@ -1996,8 +1996,36 @@
   }
 
   // ===== Your house in 3D (Home). Blender model + three.js, loaded only when this card is on screen =====
-  const H3D = { host: null, api: null, loading: false, failed: false, sel: null, mode: (() => { try { return localStorage.getItem('eh-h3d-mode') || 'auto'; } catch (_) { return 'auto'; } })(), key: '' };
-  function h3dMode() { if (H3D.mode !== 'auto') return H3D.mode; const h = new Date().getHours(); return h >= 18 || h < 6 ? 'night' : 'day'; }
+  const H3D_LOOKS = [['summer', '☀️', 'Summer'], ['spring', '🌸', 'Spring'], ['fall', '🍂', 'Fall'], ['winter', '❄️', 'Winter'], ['rain', '🌧️', 'Rain'], ['night', '🌙', 'Night']];
+  const H3D = { host: null, api: null, loading: false, failed: false, sel: null, wx: null, wxAsk: false, mode: (() => { try { const v = localStorage.getItem('eh-h3d-look'); return H3D_LOOKS.some((l) => l[0] === v) ? v : 'auto'; } catch (_) { return 'auto'; } })(), key: '' };
+  // "Now": season from today's date, weather and day/night from the National Weather Service hourly forecast
+  // (free, no key). Only a rounded location (about 1 km) is sent.
+  const H3D_AT = '40.65,-73.67';
+  function h3dSeason(d) { const m = d.getMonth(); return m <= 1 || m === 11 ? 'winter' : m <= 4 ? 'spring' : m <= 7 ? 'summer' : 'fall'; }
+  function h3dAuto() {
+    const now = new Date(), w = H3D.wx; const h = now.getHours();
+    const day = w && typeof w.day === 'boolean' ? w.day : h >= 7 && h < 17 + (h3dSeason(now) === 'summer' ? 3 : 0);
+    if (!day) return 'night';
+    const t = (w && w.text) || '';
+    if (/snow|sleet|flurr|wintry|ice pellets|freezing/i.test(t)) return 'winter';
+    if (/rain|shower|drizzle|thunder|storm/i.test(t)) return 'rain';
+    return h3dSeason(now);
+  }
+  function h3dMode() { return H3D.mode === 'auto' ? h3dAuto() : H3D.mode; }
+  function h3dWeather() {
+    if (H3D.wxAsk) return; H3D.wxAsk = true;
+    try { const c = JSON.parse(localStorage.getItem('eh-h3d-wx') || 'null'); if (c && Date.now() - c.at < 30 * 60e3) { H3D.wx = c; return; } } catch (_) {}
+    const get = (u) => fetch(u, { headers: { Accept: 'application/geo+json' } }).then((r) => { if (!r.ok) throw new Error('weather ' + r.status); return r.json(); });
+    let hourly = null; try { hourly = localStorage.getItem('eh-h3d-wxurl'); } catch (_) {}
+    (hourly ? Promise.resolve(hourly) : get('https://api.weather.gov/points/' + H3D_AT).then((j) => { const u = j.properties.forecastHourly; try { localStorage.setItem('eh-h3d-wxurl', u); } catch (_) {} return u; }))
+      .then(get).then((j) => {
+        const p = j.properties.periods[0];
+        H3D.wx = { at: Date.now(), text: p.shortForecast || '', temp: p.temperature, unit: p.temperatureUnit || 'F', day: !!p.isDaytime };
+        try { localStorage.setItem('eh-h3d-wx', JSON.stringify(H3D.wx)); } catch (_) {}
+        if (H3D.mode === 'auto' && H3D.api) H3D.api.setMode(h3dMode());
+        if (document.getElementById('h3d-slot')) render();
+      }).catch(() => {});
+  }
   function floorUnit(n) {
     const re = n === 1 ? /^(1st|first|ground|down)/i : /^(2nd|second|up)/i;
     const byName = S.units.find((u) => re.test((u.name || '').trim()) && !u.exclude_from_tax);
@@ -2060,7 +2088,8 @@
     if (S.month !== monthKey(new Date())) return '';
     const st = h3dStatus(); const mode = h3dMode();
     const addr = ((S.household && S.household.address) || '').split(',')[0];
-    const modes = [['auto', 'Now'], ['day', 'Day'], ['night', 'Night'], ['snow', 'Snow']];
+    const w = H3D.wx; const LK = Object.fromEntries(H3D_LOOKS.map((l) => [l[0], l]));
+    const nowLabel = w ? `Now · ${LK[mode][1]} ${Math.round(w.temp)}°${w.text ? ' · ' + w.text.split(/ then | and /i)[0] : ''}` : `Now · ${LK[mode][1]} ${LK[mode][2]}`;
     const dot = (k) => `<i class="h3d-dot k-${H3D_K[k] || k}" aria-hidden="true"></i>`;
     const info = H3D.sel ? h3dInfo(H3D.sel) : null;
     const row = ([n, v, k]) => `<li>${dot(k === 'soon' || k === 'up' ? 'due' : k === 'auto' ? 'paid' : k)}<span class="stack h3d-n" style="gap:1px"><span>${esc(n)}</span><span class="h3d-v k-${esc(k)}" style="text-align:left">${esc(v)}</span></span></li>`;
@@ -2073,8 +2102,12 @@
           <p class="small muted" style="margin:6px 0 0">Tap a floor on the house to see its rent, bills and upkeep.</p></div>`;
     return `<section class="card h3d" aria-label="Your house in 3D">
       <div class="h3d-head"><div class="stack" style="gap:0">${addr ? `<span class="eyebrow">${esc(addr)}</span>` : ''}<h2>Your house</h2></div>
-        <div class="h3d-modes" role="group" aria-label="Scene">${modes.map(([v, l]) => `<button type="button" data-act="h3d-mode" data-v="${v}" aria-pressed="${H3D.mode === v}">${l}</button>`).join('')}</div></div>
+        <div class="h3d-turn" role="group" aria-label="Turn the house"><button type="button" data-act="h3d-turn" data-v="1" aria-label="Turn left">‹</button><button type="button" data-act="h3d-turn" data-v="-1" aria-label="Turn right">›</button></div></div>
       <div class="h3d-slot" id="h3d-slot" data-mode="${mode}"></div>
+      <div class="h3d-looks" role="group" aria-label="Season and weather">
+        <button type="button" class="h3d-now" data-act="h3d-mode" data-v="auto" aria-pressed="${H3D.mode === 'auto'}">${esc(nowLabel)}</button>
+        ${H3D_LOOKS.map(([v, i, l]) => `<button type="button" data-act="h3d-mode" data-v="${v}" aria-pressed="${H3D.mode === v}" aria-label="${l}" title="${l}"><span aria-hidden="true">${i}</span><span class="h3d-ll">${l}</span></button>`).join('')}
+      </div>
       ${panel}
     </section>`;
   }
@@ -2083,7 +2116,8 @@
   }
   function mountHouse3dSlot() {
     const slot = document.getElementById('h3d-slot'); if (!slot) return;
-    if (!H3D.host) { H3D.host = document.createElement('div'); H3D.host.className = 'h3d-host'; H3D.host.innerHTML = '<div class="h3d-load">Building your house…</div><span class="h3d-hint">Drag to turn · tap a floor</span>'; }
+    if (!H3D.host) { H3D.host = document.createElement('div'); H3D.host.className = 'h3d-host'; H3D.host.innerHTML = '<div class="h3d-load">Building your house…</div><span class="h3d-hint">Drag to turn all the way around · tap a floor</span>'; }
+    h3dWeather();
     if (H3D.host.parentNode !== slot) { slot.appendChild(H3D.host); if (H3D.api && H3D.api.wake) H3D.api.wake(); }
     const st = h3dStatus(), key = JSON.stringify(st);
     if (H3D.api && key !== H3D.key) { H3D.key = key; H3D.api.setStatus(st); }
@@ -2091,13 +2125,13 @@
     H3D.loading = true;
     loadScript('./vendor/three/three.min.js').then(() => loadScript('./vendor/three/GLTFLoader.js'))
       .then(() => loadScript('./house3d/house-model.js')).then(() => loadScript('./house3d/house3d.js'))
-      .then(() => {
+      .then(() => fetch('./house3d/frames/views.json').then((r) => r.json()))
+      .then((views) => {
         const view = document.createElement('div'); view.className = 'h3d-view'; H3D.host.prepend(view);
         H3D.key = JSON.stringify(h3dStatus());
-        // path-traced pictures from 13 angles (yaw -0.6 … 0.6 rad); start at the three-quarter street view
-        const yaws = Array.from({ length: 13 }, (_, i) => Math.round((-0.6 + i * 0.1) * 100) / 100);
-        H3D.api = window.mountHousePhotos(view, { base: './house3d/frames', yaws, start: 10, step: { night: 2, snow: 2 }, w: 716, h: 680, status: h3dStatus(), onSelect: (p) => { H3D.sel = p; render(); } });
-        H3D.api.setMode(h3dMode());
+        // path-traced pictures all the way around (views.json: one camera angle per picture); start at the three-quarter street view
+        const yaws = views.map((v) => v.yaw);
+        H3D.api = window.mountHousePhotos(view, { base: './house3d/frames', yaws, views, start: 2, mode: h3dMode(), w: 716, h: 680, status: h3dStatus(), onSelect: (p) => { H3D.sel = p; render(); } });
         const l = H3D.host.querySelector('.h3d-load'); if (l) l.remove();
       })
       .catch((e) => { H3D.failed = true; const l = H3D.host.querySelector('.h3d-load'); if (l) l.textContent = 'Couldn’t load the 3D house. Check your connection.'; console.error(e); })
@@ -2985,7 +3019,8 @@ function setup() {
       case 'month': S.month = addMonths(S.month, Number(el.dataset.delta)); S.editing = null; render(); break;
       case 'month-today': S.month = monthKey(new Date()); render(); break;
       case 'unit': S.unit = el.dataset.unit; render(); break;
-      case 'h3d-mode': H3D.mode = el.dataset.v; try { localStorage.setItem('eh-h3d-mode', H3D.mode); } catch (_) {} if (H3D.api) H3D.api.setMode(h3dMode()); render(); break;
+      case 'h3d-mode': H3D.mode = el.dataset.v; try { localStorage.setItem('eh-h3d-look', H3D.mode); } catch (_) {} if (H3D.api) H3D.api.setMode(h3dMode()); render(); break;
+      case 'h3d-turn': if (H3D.api) H3D.api.turn(Number(el.dataset.v)); break;
       case 'h3d-go': S.unit = el.dataset.unit || 'all'; S.tab = el.dataset.tab; S.sheet = null; window.scrollTo(0, 0); render(); break;
       case 'h3d-clear': H3D.sel = null; if (H3D.api) H3D.api.select(null); render(); break;
       case 'filter': S.filter = el.dataset.filter; render(); break;
