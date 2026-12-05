@@ -2468,7 +2468,7 @@
         <button class="btn block" data-act="refresh">Refresh data</button>
         <button class="btn block danger" data-act="signout">Sign out</button>
       </section>
-      <p class="small muted" style="text-align:center">Evergreen House · v3.2</p>`;
+      <p class="small muted" style="text-align:center">Evergreen House · v3.3</p>`;
   }
 
   function importCard() {
