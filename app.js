@@ -2089,7 +2089,7 @@
     const st = h3dStatus(); const mode = h3dMode();
     const addr = ((S.household && S.household.address) || '').split(',')[0];
     const w = H3D.wx; const LK = Object.fromEntries(H3D_LOOKS.map((l) => [l[0], l]));
-    const nowLabel = w ? `Now · ${LK[mode][1]} ${Math.round(w.temp)}°${w.text ? ' · ' + w.text.split(/ then | and /i)[0] : ''}` : `Now · ${LK[mode][1]} ${LK[mode][2]}`;
+    const auto = h3dAuto(); const nowLabel = w ? `Now · ${LK[auto][1]} ${Math.round(w.temp)}°${w.text ? ' · ' + w.text.split(/ then | and /i)[0] : ''}` : `Now · ${LK[auto][1]} ${LK[auto][2]}`;
     const dot = (k) => `<i class="h3d-dot k-${H3D_K[k] || k}" aria-hidden="true"></i>`;
     const info = H3D.sel ? h3dInfo(H3D.sel) : null;
     const row = ([n, v, k]) => `<li>${dot(k === 'soon' || k === 'up' ? 'due' : k === 'auto' ? 'paid' : k)}<span class="stack h3d-n" style="gap:1px"><span>${esc(n)}</span><span class="h3d-v k-${esc(k)}" style="text-align:left">${esc(v)}</span></span></li>`;
