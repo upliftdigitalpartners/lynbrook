@@ -874,12 +874,16 @@ button.ut.on { box-shadow: 0 0 0 2px var(--accent); }
 .h3d-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 10px; flex-wrap: wrap; }
 .h3d-head h2 { margin: 0; font-family: var(--serif); font-size: 22px; }
 .h3d-head .eyebrow { font-size: 11.5px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
-.h3d-modes { display: flex; gap: 2px; padding: 3px; border-radius: 99px; background: var(--seg); }
-.h3d-modes button { min-height: 36px; padding: 0 11px; border: 0; border-radius: 99px; background: transparent; color: var(--muted-2); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
-.h3d-modes button[aria-pressed="true"] { background: var(--surface); color: var(--ink); box-shadow: 0 1px 3px rgba(0,0,0,.14); }
+.h3d-turn { display: flex; gap: 6px; }
+.h3d-turn button { width: 40px; height: 40px; border-radius: 99px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); font: inherit; font-size: 22px; line-height: 1; cursor: pointer; }
+.h3d-looks { display: flex; gap: 6px; overflow-x: auto; margin: 0 -6px; padding: 2px 6px 4px; scrollbar-width: none; }
+.h3d-looks::-webkit-scrollbar { display: none; }
+.h3d-looks button { flex: none; display: inline-flex; align-items: center; gap: 5px; min-height: 38px; padding: 0 12px; border-radius: 99px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); font: inherit; font-size: 13.5px; font-weight: 600; cursor: pointer; white-space: nowrap; }
+.h3d-looks button[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: var(--surface); }
+.h3d-looks .h3d-now { max-width: 64vw; overflow: hidden; text-overflow: ellipsis; }
 .h3d-slot { position: relative; height: 340px; margin: 0 -6px; border-radius: 18px; overflow: hidden; background: linear-gradient(#CFE0EC, #E9EEEA); }
 .h3d-slot[data-mode="night"] { background: linear-gradient(#0B1424, #1B2A40); }
-.h3d-slot[data-mode="snow"] { background: linear-gradient(#DCE3EA, #F2F4F6); }
+.h3d-slot[data-mode="winter"], .h3d-slot[data-mode="rain"] { background: linear-gradient(#C9D0D8, #EEF1F3); }
 .h3d-host, .h3d-view { position: absolute; inset: 0; }
 .h3d-load { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 14px; color: #3E4A45; text-align: center; padding: 16px; }
 .h3d-slot[data-mode="night"] .h3d-load { color: #C9D3DF; }

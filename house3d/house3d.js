@@ -358,37 +358,44 @@
   };
 })();
 
-/* Photo mode: the house as path-traced pictures (Blender Cycles), one per camera angle, scrubbed by dragging.
-   The same model is loaded invisibly with the same camera, only to find which floor a tap lands on and to
-   place the status dots (drawn on a transparent canvas over the picture, hidden behind the house where they should be).
-   window.mountHousePhotos(el, { base: './house3d/frames', yaws: [...], start: 10, w: 716, h: 680,
-     status, onSelect }) -> { setMode('day'|'night'|'snow'), select, setStatus, wake, dispose } */
+/* Photo mode: the house as path-traced pictures (Blender Cycles), one per camera angle all the way around,
+   scrubbed by dragging. One folder of pictures per look (season or weather). The same model is loaded invisibly
+   with the same camera, only to find which floor a tap lands on and to place the status dots (drawn on a
+   transparent canvas over the picture, hidden behind the house where they should be).
+   window.mountHousePhotos(el, { base: './house3d/frames', yaws: [...], views: [{hide: [...]}, ...], start: 2,
+     w: 716, h: 680, mode: 'summer', status, onSelect })
+   -> { setMode(look), select, setStatus, wake, dispose }
+   looks: summer, spring, fall, winter, rain, night (folders of the same names; views[i].hide lists the
+   neighbors or trees the camera hid in picture i because they stood in front of the house) */
 (function () {
   const PARTS = ['Floor2', 'Floor1', 'Basement', 'Roof', 'Stoop'];
   const STATUS = { paid: 0x2E8A6A, due: 0xD99A2B, late: 0xC2552B, none: 0xD9DED8 };
-  const FOLDER = { day: 'day', night: 'dusk', snow: 'snow' };
+  const LOOKS = ['summer', 'spring', 'fall', 'winter', 'rain', 'night'];
   function partOf(o) { while (o) { const p = PARTS.find((k) => o.name && o.name.indexOf(k) === 0); if (p) return p; o = o.parent; } return null; }
   function b64ToBuf(b64) { const s = atob(b64); const u = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i); return u.buffer; }
 
   window.mountHousePhotos = function (el, opts) {
-    const W = opts.w || 716, H = opts.h || 680, yaws = opts.yaws, n = yaws.length;
+    const W = opts.w || 716, H = opts.h || 680, yaws = opts.yaws, n = yaws.length, views = opts.views || [];
     const TGT = [0.8, 3.0, 2.2], PITCH = 0.16, DIST = 30;
-    let idx = opts.start != null ? opts.start : Math.floor(n / 2), mode = 'day', selected = null;
-    const box = document.createElement('div'); box.style.cssText = 'position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);touch-action:none;cursor:grab';
+    const wrap = (i) => ((i % n) + n) % n;
+    let idx = wrap(opts.start || 0), mode = LOOKS.indexOf(opts.mode) >= 0 ? opts.mode : 'summer', selected = null;
+    const box = document.createElement('div'); box.style.cssText = 'position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);touch-action:pan-y;cursor:grab';
     const img = document.createElement('img'); img.alt = 'Your house'; img.draggable = false;
     img.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;display:block;user-select:none;-webkit-user-select:none;pointer-events:none';
     box.appendChild(img); el.appendChild(box);
     const cache = {};
-    // day has every angle; dusk and snow every other angle (step = 2), shown at the nearest one
-    const step = (m) => (opts.step && opts.step[m]) || 1;
-    const near = (m, i) => Math.min(n - 1, Math.round(i / step(m)) * step(m));
-    const src = (m, i) => opts.base + '/' + FOLDER[m] + '/' + String(near(m, i) / step(m)).padStart(2, '0') + '.webp';
-    function preload(m) { (cache[m] = cache[m] || []); for (let i = 0; i < n; i += step(m)) if (!cache[m][i]) { const im = new Image(); im.decoding = 'async'; im.src = src(m, i); cache[m][i] = im; } }
+    const src = (m, i) => opts.base + '/' + m + '/' + String(i).padStart(2, '0') + '.webp';
+    // load the pictures next to the current angle first, then the rest of the way around
+    function preload(m) {
+      const c = (cache[m] = cache[m] || []);
+      const order = [0]; for (let k = 1; k <= n / 2; k++) order.push(k, -k);
+      order.forEach((k) => { const i = wrap(idx + k); if (!c[i]) { const im = new Image(); im.decoding = 'async'; im.src = src(m, i); c[i] = im; } });
+    }
     function show() { img.src = src(mode, idx); }
-    preload('day'); show();
+    preload(mode); show();
 
     // invisible model for picking + status dots
-    const THREE = window.THREE; let renderer = null, scene, cam, house = null; const pins = {}; const tint = {};
+    const THREE = window.THREE; let renderer = null, scene, cam, house = null; const pins = {}; const tint = {}; const named = {};
     try {
       renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
       renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1)); renderer.outputEncoding = THREE.sRGBEncoding; renderer.setClearColor(0x000000, 0);
@@ -399,7 +406,7 @@
       new THREE.GLTFLoader().parse(b64ToBuf(window.EVERGREEN_HOUSE_GLB), '', (g) => {
         house = g.scene;
         const hidden = new THREE.MeshBasicMaterial({ colorWrite: false });
-        house.traverse((o) => { if (!o.isMesh) return; o.material = hidden; const p = partOf(o); if (p) (tint[p] = tint[p] || []).push(o); });
+        house.traverse((o) => { if (/^(Nbr[LR]|Yard_Tree\d)$/.test(o.name)) named[o.name] = o; if (!o.isMesh) return; o.material = hidden; const p = partOf(o); if (p) (tint[p] = tint[p] || []).push(o); });
         [['Floor2', 5.1], ['Floor1', 2.4], ['Basement', 0.75]].forEach(([p, y]) => {
           const gr = new THREE.Group(); gr.name = p + '_Pin';
           const ball = new THREE.Mesh(new THREE.SphereGeometry(0.32, 24, 16), new THREE.MeshStandardMaterial({ roughness: 0.35 }));
@@ -419,13 +426,19 @@
       Object.keys(tint).forEach((p) => tint[p].forEach((o) => { o.material = p === selected ? glow : (o.userData.hid || (o.userData.hid = new THREE.MeshBasicMaterial({ colorWrite: false }))); o.renderOrder = p === selected ? 1 : 0; }));
     }
     function pose() {
-      const y = yaws[near(mode, idx)];
+      const y = yaws[idx];
       cam.position.set(TGT[0] + DIST * Math.cos(PITCH) * Math.sin(y), TGT[1] + DIST * Math.sin(PITCH), TGT[2] + DIST * Math.cos(PITCH) * Math.cos(y));
       cam.lookAt(TGT[0], TGT[1], TGT[2]); cam.updateMatrixWorld();
+      // whatever the picture left out (a neighbor or tree in the way) must not block taps either
+      const hide = (views[idx] && views[idx].hide) || [];
+      Object.keys(named).forEach((k) => { named[k].visible = hide.indexOf(k) < 0; });
     }
     function draw() {
       if (!renderer || !house) return;
-      pose(); Object.values(pins).forEach((q) => { q.g.rotation.y = Math.atan2(cam.position.x - 4.95, cam.position.z - 5.35); });
+      pose();
+      // dots sit on the house corner nearest the camera, so they show from every side
+      const cx = cam.position.x >= 0 ? 4.95 : -4.95, cz = cam.position.z >= 0 ? 5.35 : -5.35;
+      Object.values(pins).forEach((q) => { q.g.position.x = cx; q.g.position.z = cz; q.g.rotation.y = Math.atan2(cam.position.x - cx, cam.position.z - cz); });
       renderer.render(scene, cam);
     }
     function fit() {
@@ -435,33 +448,39 @@
       if (renderer) { renderer.setSize(bw, bh, false); draw(); }
     }
     const ro = window.ResizeObserver ? new ResizeObserver(fit) : null; if (ro) ro.observe(el); fit();
+    function go(i) { i = wrap(i); if (i === idx) return; idx = i; show(); draw(); }
 
-    // drag to turn (frame scrub), tap to pick
+    // drag to turn (frame scrub, all the way around), tap to pick
     let down = null;
     box.addEventListener('pointerdown', (e) => { down = { x: e.clientX, y: e.clientY, i: idx, moved: false }; box.setPointerCapture(e.pointerId); box.style.cursor = 'grabbing'; });
     box.addEventListener('pointermove', (e) => {
       if (!down) return; const dx = e.clientX - down.x;
       if (Math.abs(dx) + Math.abs(e.clientY - down.y) > 6) down.moved = true;
-      const ni = Math.max(0, Math.min(n - 1, down.i - Math.round(dx / 22)));
-      if (ni !== idx) { idx = ni; show(); draw(); }
+      go(down.i - Math.round(dx / 26));
     });
     const up = (e) => {
       box.style.cursor = 'grab';
       if (down && !down.moved && e.type === 'pointerup' && renderer && house) {
         const r = box.getBoundingClientRect(); const v = new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
         pose(); const ray = new THREE.Raycaster(); ray.setFromCamera(v, cam);
-        const hit = ray.intersectObject(house, true)[0]; const p = hit ? partOf(hit.object) : null;
+        const shown = (o) => { for (; o; o = o.parent) if (!o.visible) return false; return true; };
+        const hit = ray.intersectObject(house, true).find((h) => shown(h.object)); const p = hit ? partOf(hit.object) : null;
         selected = p; applyStatus(); draw(); if (opts.onSelect) opts.onSelect(p);
       }
       down = null;
     };
     box.addEventListener('pointerup', up); box.addEventListener('pointercancel', up);
     // keyboard: left/right arrows turn the house when it has focus
-    box.tabIndex = 0; box.setAttribute('role', 'img'); box.setAttribute('aria-label', 'Your house. Use left and right arrows to turn it.');
-    box.addEventListener('keydown', (e) => { if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); idx = Math.max(0, Math.min(n - 1, idx + (e.key === 'ArrowRight' ? -1 : 1))); show(); draw(); } });
+    box.tabIndex = 0; box.setAttribute('role', 'img'); box.setAttribute('aria-label', 'Your house. Use left and right arrows to turn it all the way around.');
+    box.addEventListener('keydown', (e) => { if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); go(idx + (e.key === 'ArrowRight' ? -1 : 1)); } });
 
     return {
-      setMode(m) { if (!FOLDER[m] || m === mode) return; mode = m; preload(m); const im = cache[m][near(m, idx)]; const go = () => { show(); applyStatus(); draw(); }; if (im.complete) go(); else { im.onload = go; im.onerror = go; } },
+      setMode(m) {
+        if (LOOKS.indexOf(m) < 0 || m === mode) return;
+        mode = m; preload(m); const im = cache[m][idx]; const done = () => { show(); applyStatus(); draw(); };
+        if (im.complete) done(); else { im.onload = done; im.onerror = done; }
+      },
+      turn(k) { go(idx + k); },
       select(p) { selected = p; applyStatus(); draw(); },
       setStatus(s) { opts.status = s; applyStatus(); draw(); },
       wake() { fit(); },
